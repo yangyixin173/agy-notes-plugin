@@ -1,6 +1,6 @@
 {
   "name": "agy-notes-highlighter",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Zero-intrusion multi-color highlighter, custom HEX palette, 4 highlight styles, inline notes & timeline drawer for Google Antigravity (AGY 2.0) desktop app.",
   "type": "module",
   "license": "MIT",

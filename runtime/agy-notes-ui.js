@@ -98,10 +98,13 @@
   let drawerOpen = false;
   let settingsModalOpen = false;
   let activeTab = 'current'; // 'current' | 'all'
+  let scopeFilter = 'all'; // 'all' | 'visible' | 'chat' | 'side' | 'artifact'
   let filterColor = 'all'; // 'all' | 'noted' | colorId
   let searchQuery = '';
+  let collapsedDialogGroups = new Set();
   let pendingSelection = null;
   let resolvedAnchors = new Map(); // itemId -> { item, range, paneKind }
+  let lastResolvedSig = '';
   let registeredCssHighlightNames = new Set();
   let reanchorTimer = null;
   let overlayRaf = null;
@@ -160,6 +163,7 @@
         defaultColor,
         showMarginBadges: parsed.showMarginBadges !== false,
         pillTop: typeof parsed.pillTop === 'number' ? parsed.pillTop : 54,
+        drawerSort: parsed.drawerSort === 'document' ? 'document' : 'newest',
       };
     } catch (_) {
       return {
@@ -168,6 +172,7 @@
         defaultColor: 'c_lavender',
         showMarginBadges: true,
         pillTop: 54,
+        drawerSort: 'newest',
       };
     }
   }
@@ -1141,8 +1146,14 @@
         gap: 7px;
         border-bottom: 1px solid var(--cn-border);
       }
+      .agyn-search-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
       .agyn-search-input {
-        width: 100%;
+        flex: 1;
+        min-width: 0;
         padding: 6px 10px;
         border-radius: 8px;
         border: 1px solid var(--cn-border);
@@ -1154,10 +1165,51 @@
       .agyn-search-input:focus {
         border-color: var(--cn-accent);
       }
+      .agyn-sort-btn {
+        flex-shrink: 0;
+        border: 1px solid var(--cn-border);
+        background: var(--cn-bg-solid);
+        color: var(--cn-text);
+        font-size: 11px;
+        font-weight: 500;
+        padding: 5px 8px;
+        border-radius: 8px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .agyn-sort-btn:hover {
+        background: var(--cn-surface-hover);
+      }
+      .agyn-scope-pills {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      .agyn-scope-chip {
+        border: 1px solid var(--cn-border);
+        background: var(--cn-surface);
+        color: var(--cn-text-muted);
+        font-size: 11px;
+        padding: 2px 7px;
+        border-radius: 7px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .agyn-scope-chip:hover {
+        background: var(--cn-surface-hover);
+        color: var(--cn-text);
+      }
+      .agyn-scope-chip[data-active="1"] {
+        background: var(--cn-text);
+        border-color: var(--cn-text);
+        color: var(--cn-bg-solid);
+        font-weight: 600;
+      }
       .agyn-filter-pills {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         flex-wrap: wrap;
       }
       .agyn-filter-chip {
@@ -1182,6 +1234,92 @@
         flex-direction: column;
         gap: 9px;
       }
+      .agyn-list-divider {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 6px 0 2px;
+        font-size: 11px;
+        color: var(--cn-text-muted);
+        user-select: none;
+      }
+      .agyn-list-divider::before,
+      .agyn-list-divider::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: var(--cn-border);
+      }
+      .agyn-dialog-group {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .agyn-dialog-group + .agyn-dialog-group {
+        margin-top: 4px;
+      }
+      .agyn-dialog-group-head {
+        width: 100%;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 9px;
+        border: 1px solid var(--cn-border);
+        background: var(--cn-bg-solid);
+        color: var(--cn-text);
+        font-size: 12px;
+        font-weight: 600;
+        text-align: left;
+        cursor: pointer;
+        transition: background 0.12s ease;
+      }
+      .agyn-dialog-group-head:hover {
+        background: var(--cn-surface-hover);
+      }
+      .agyn-dialog-group[data-unloaded="1"] .agyn-dialog-group-head {
+        opacity: 0.78;
+        border-style: dashed;
+      }
+      .agyn-dialog-group-title-wrap {
+        display: flex;
+        align-items: flex-start;
+        gap: 5px;
+        min-width: 0;
+        flex: 1;
+        line-height: 1.38;
+        word-break: break-word;
+      }
+      .agyn-dialog-caret {
+        font-size: 10px;
+        color: var(--cn-text-muted);
+        margin-top: 2px;
+        flex-shrink: 0;
+      }
+      .agyn-dialog-group-badges {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+      .agyn-dialog-count {
+        font-size: 10.5px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: var(--cn-surface);
+        color: var(--cn-text-muted);
+      }
+      .agyn-dialog-group-body {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding-left: 6px;
+        border-left: 2px solid var(--cn-border);
+        margin-left: 5px;
+      }
       .agyn-empty {
         text-align: center;
         padding: 36px 16px;
@@ -1196,10 +1334,17 @@
         background: var(--cn-surface);
         border: 1px solid var(--cn-border);
         cursor: pointer;
-        transition: background 0.12s ease;
+        transition: background 0.12s ease, opacity 0.12s ease;
       }
       .agyn-item-card:hover {
         background: var(--cn-surface-hover);
+      }
+      .agyn-item-card[data-unloaded="1"] {
+        opacity: 0.62;
+        border-style: dashed;
+      }
+      .agyn-item-card[data-unloaded="1"]:hover {
+        opacity: 0.92;
       }
       .agyn-item-meta {
         display: flex;
@@ -1211,11 +1356,35 @@
         gap: 6px;
       }
       .agyn-item-conv {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
         font-weight: 500;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        max-width: 215px;
+        max-width: 228px;
+      }
+      .agyn-item-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+      }
+      .agyn-item-meta-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+      .agyn-unloaded-pill {
+        font-size: 10px;
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--cn-bg-solid);
+        border: 1px solid var(--cn-border);
+        color: var(--cn-text-muted);
       }
       .agyn-item-quote {
         font-size: 12px;
@@ -1456,22 +1625,34 @@
     if (split && split.children && split.children.length >= 3) {
       return split.children[2] || null;
     }
-    return document.querySelector('[data-testid="artifact-view"]');
+    return document.querySelector(
+      '[data-testid="side-question-tab-content"], [data-testid="side-question-tab-conversation"], [data-testid="artifact-view"]'
+    );
   }
 
   function getSidePaneScrollRoot() {
     const side = getSidePaneContainer();
     if (!side) return null;
+
+    // 1. Prefer AGY Side Question (侧边对话) or Aux autoscroll viewport directly (even before content overflows)
+    const sqViewport = side.querySelector(
+      '[data-testid="side-question-tab-content"] [data-testid="autoscroll-viewport"], [data-testid="side-question-tab-conversation"] [data-testid="autoscroll-viewport"], [data-testid="autoscroll-viewport"]'
+    );
+    if (sqViewport && sqViewport.clientHeight > 80) {
+      return sqViewport;
+    }
+
+    // 2. Artifact document pane
     const artView = side.querySelector('[data-testid="artifact-view"], [data-testid="commentable-content"]');
     const start = artView || side;
     let cur = start;
     while (cur && cur !== document.body) {
       const st = window.getComputedStyle(cur);
-      if (/(auto|scroll)/.test(st.overflowY) && cur.clientHeight > 120) return cur;
+      if (/(auto|scroll)/.test(st.overflowY) && cur.clientHeight > 80) return cur;
       cur = cur.parentElement;
     }
     for (const div of side.querySelectorAll('div')) {
-      if (div.scrollHeight > div.clientHeight + 16 && div.clientHeight > 120) {
+      if (div.clientHeight > 80) {
         const st = window.getComputedStyle(div);
         if (/(auto|scroll)/.test(st.overflowY)) return div;
       }
@@ -1480,10 +1661,29 @@
   }
 
   function getChatScrollRoot() {
-    const msgNode = document.querySelector(
+    const side = getSidePaneContainer();
+
+    // 1. Prefer main conversation-view autoscroll-viewport (strictly outside right side-question / artifact pane)
+    const convViewports = document.querySelectorAll(
+      '[data-testid="conversation-view"] [data-testid="autoscroll-viewport"], [data-testid="autoscroll-viewport"]'
+    );
+    for (const vp of convViewports) {
+      if (side && side.contains(vp)) continue;
+      if (vp.closest('[data-testid="side-question-tab-content"], [data-testid="side-question-tab-conversation"]')) {
+        continue;
+      }
+      if (vp.clientHeight > 120) return vp;
+    }
+
+    // 2. Fallback: walk up from a main-chat turn node (excluding side pane)
+    const msgNodes = document.querySelectorAll(
       '[data-testid="agent-response"], [data-testid="user-input-step"], [data-turn-content]'
     );
-    if (msgNode) {
+    for (const msgNode of msgNodes) {
+      if (side && side.contains(msgNode)) continue;
+      if (msgNode.closest('[data-testid="side-question-tab-content"], [data-testid="side-question-tab-conversation"]')) {
+        continue;
+      }
       let cur = msgNode.parentElement;
       while (cur && cur !== document.body && cur !== document.documentElement) {
         const st = window.getComputedStyle(cur);
@@ -1493,11 +1693,14 @@
         cur = cur.parentElement;
       }
     }
+
+    const convView = document.querySelector('[data-testid="conversation-view"]');
+    if (convView && (!side || !side.contains(convView))) return convView;
+
     const main = document.querySelector('main');
     if (main) return main;
     let best = document.body;
     let bestArea = 0;
-    const side = getSidePaneContainer();
     for (const div of document.querySelectorAll('div')) {
       if (isForeignPluginUi(div)) continue;
       if (side && side.contains(div)) continue;
@@ -1691,9 +1894,16 @@
     return score;
   }
 
+  let textMapCache = new WeakMap();
+
   function findQuoteRangeInContainer(container, item) {
     if (!container || !item || !item.quote) return null;
-    const { fullText, segments } = buildTextMap(container);
+    let cached = textMapCache.get(container);
+    if (!cached) {
+      cached = buildTextMap(container);
+      textMapCache.set(container, cached);
+    }
+    const { fullText, segments } = cached;
     if (!fullText) return null;
 
     const candidates = [];
@@ -1735,29 +1945,198 @@
     return offsetsToRange(segments, best.idx, best.idx + best.len);
   }
 
-  function resolveItemRange(item, chatRoot, auxRoot) {
-    if (item.paneKind === 'artifact') {
-      if (auxRoot) {
-        const r = findQuoteRangeInContainer(auxRoot, item);
-        if (r) return { range: r, paneKind: 'artifact' };
+  function getEffectivePaneKind(item) {
+    if (!item) return 'chat';
+    if (item.paneKind === 'side') return 'side';
+    // Backward-compat: legacy Side Question highlights were saved with paneKind='artifact' + stepIndex
+    if (item.paneKind === 'artifact' && item.stepIndex) return 'side';
+    return item.paneKind || 'chat';
+  }
+
+  function cleanSideTitle(raw) {
+    return String(raw || '')
+      .replace(/\s+/g, ' ')
+      .replace(/^Side\s*Question\s*[:：]\s*/i, '')
+      .trim();
+  }
+
+  function getActiveRightPaneMeta(chatRoot, auxRoot) {
+    let sideTabKey = '';
+    try {
+      sideTabKey = new URLSearchParams(location.search || '').get('tab') || '';
+    } catch (_) {}
+
+    const hasSideQuestionDom = Boolean(
+      document.querySelector('[data-testid="side-question-tab-content"], [data-testid="side-question-tab-conversation"]')
+    );
+    const hasArtifactDom = Boolean(
+      document.querySelector('[data-testid="artifact-view"], [data-testid="commentable-content"]')
+    );
+
+    let sideTitle = '';
+    if (hasSideQuestionDom) {
+      const nameEl =
+        document.querySelector('[data-testid="side-question-tab-header-name"]') ||
+        document.querySelector('[data-testid="side-question-tab-header-title"]');
+      sideTitle = cleanSideTitle(nameEl?.textContent || '');
+    } else if (hasArtifactDom) {
+      const side = getSidePaneContainer();
+      const hdr = side?.querySelector?.(
+        '[data-testid="artifact-title"], [data-testid="pane-titlebar-toolbar"] [data-testid="breadcrumb-segment"], h1'
+      );
+      sideTitle = cleanSideTitle(hdr?.textContent || '').slice(0, 60);
+    }
+
+    const chatHasSteps = Boolean(chatRoot && chatRoot !== document.body && chatRoot.querySelector?.('[data-step-index]'));
+    const auxHasSteps = Boolean(auxRoot && auxRoot !== document.body && auxRoot.querySelector?.('[data-step-index]'));
+
+    return {
+      sideTabKey,
+      hasSideQuestionDom,
+      hasArtifactDom,
+      sideTitle,
+      chatHasSteps,
+      auxHasSteps,
+    };
+  }
+
+  function formatItemSourceLabel(item, includeTitle = true) {
+    const kind = getEffectivePaneKind(item);
+    const title = cleanSideTitle(item?.sideTitle || '');
+    if (kind === 'side') {
+      if (includeTitle && title) return `🗨️ 侧边 · ${title}`;
+      return '🗨️ 侧边对话';
+    }
+    if (kind === 'artifact') {
+      if (includeTitle && title) return `📄 文档 · ${title}`;
+      return '📄 文档';
+    }
+    return '💬 主对话';
+  }
+
+  function getDialogGroupInfo(item) {
+    const kind = getEffectivePaneKind(item);
+    const title = cleanSideTitle(item?.sideTitle || '');
+    if (kind === 'side') {
+      if (title) {
+        return {
+          key: `side:title:${title}`,
+          kind: 'side',
+          icon: '🗨️',
+          headerTitle: `侧边对话：${title}`,
+          mdHeading: `🗨️ 侧边对话：${title}`,
+        };
       }
+      if (item?.sideTabKey) {
+        const shortId = String(item.sideTabKey).slice(-6);
+        return {
+          key: `side:tab:${item.sideTabKey}`,
+          kind: 'side',
+          icon: '🗨️',
+          headerTitle: `侧边对话 (${shortId})`,
+          mdHeading: `🗨️ 侧边对话 (${shortId})`,
+        };
+      }
+      return {
+        key: 'side:legacy',
+        kind: 'side',
+        icon: '🗨️',
+        headerTitle: '早期侧边对话（未记录名称）',
+        mdHeading: '🗨️ 侧边对话（未记录名称）',
+      };
+    }
+    if (kind === 'artifact') {
+      if (title) {
+        return {
+          key: `artifact:${title}`,
+          kind: 'artifact',
+          icon: '📄',
+          headerTitle: `文档：${title}`,
+          mdHeading: `📄 文档：${title}`,
+        };
+      }
+      return {
+        key: 'artifact:default',
+        kind: 'artifact',
+        icon: '📄',
+        headerTitle: '右侧文档',
+        mdHeading: '📄 右侧文档',
+      };
+    }
+    return {
+      key: 'chat',
+      kind: 'chat',
+      icon: '💬',
+      headerTitle: '主对话',
+      mdHeading: '💬 主对话',
+    };
+  }
+
+  function formatCompactTimestamp(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const now = new Date();
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    if (sameDay) return hm;
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${m}/${day} ${hm}`;
+  }
+
+  function resolveItemRange(item, chatRoot, auxRoot, rightMeta) {
+    const kind = getEffectivePaneKind(item);
+
+    if (kind === 'side') {
+      if (!auxRoot) return null;
+      if (!rightMeta.hasSideQuestionDom && rightMeta.hasArtifactDom) return null;
+      if (item.sideTabKey && rightMeta.sideTabKey && item.sideTabKey !== rightMeta.sideTabKey) {
+        return null;
+      }
+      if (item.stepIndex !== undefined && item.stepIndex !== null && item.stepIndex !== '') {
+        const stepEl = auxRoot.querySelector(`[data-step-index="${CSS.escape(String(item.stepIndex))}"]`);
+        if (stepEl) {
+          const scope = stepEl.closest('[data-turn-content]') || stepEl;
+          const rStep = findQuoteRangeInContainer(scope, item);
+          if (rStep) return { range: rStep, paneKind: 'side' };
+        }
+        // Fast O(1) skip: step is from a different closed Side Question tab or unmounted turn
+        if (rightMeta.auxHasSteps) return null;
+      }
+      const r = findQuoteRangeInContainer(auxRoot, item);
+      if (r) return { range: r, paneKind: 'side' };
+      return null;
+    }
+
+    if (kind === 'artifact') {
+      if (!auxRoot) return null;
+      if (!rightMeta.hasArtifactDom && rightMeta.hasSideQuestionDom) return null;
+      if (item.sideTabKey && rightMeta.sideTabKey && item.sideTabKey !== rightMeta.sideTabKey) {
+        return null;
+      }
+      const r = findQuoteRangeInContainer(auxRoot, item);
+      if (r) return { range: r, paneKind: 'artifact' };
       return null;
     }
 
     if (item.stepIndex !== undefined && item.stepIndex !== null && item.stepIndex !== '') {
-      const stepEl = document.querySelector(`[data-step-index="${CSS.escape(String(item.stepIndex))}"]`);
-      const scope = stepEl?.closest('[data-turn-content]') || stepEl;
-      const r = findQuoteRangeInContainer(scope, item);
-      if (r) return { range: r, paneKind: 'chat' };
+      const searchScope = chatRoot && chatRoot !== document.body ? chatRoot : document;
+      const stepEl = searchScope.querySelector(`[data-step-index="${CSS.escape(String(item.stepIndex))}"]`);
+      if (stepEl) {
+        const scope = stepEl.closest('[data-turn-content]') || stepEl;
+        const r = findQuoteRangeInContainer(scope, item);
+        if (r) return { range: r, paneKind: 'chat' };
+      }
+      // Fast O(1) skip when older step is unmounted above virtualized scroll boundary
+      if (rightMeta.chatHasSteps) return null;
     }
 
     const rChat = findQuoteRangeInContainer(chatRoot, item);
     if (rChat) return { range: rChat, paneKind: 'chat' };
 
-    if (auxRoot) {
-      const rAux = findQuoteRangeInContainer(auxRoot, item);
-      if (rAux) return { range: rAux, paneKind: 'artifact' };
-    }
     return null;
   }
 
@@ -1773,11 +2152,14 @@
   function reanchorAll() {
     ensureRoot();
     injectStyles();
+    syncObservedContainers();
+    textMapCache = new WeakMap();
     resolvedAnchors.clear();
 
     const ctx = getActiveConversationContext();
     const chatRoot = getChatScrollRoot();
     const auxRoot = getSidePaneScrollRoot();
+    const rightMeta = getActiveRightPaneMeta(chatRoot, auxRoot);
     const currentItems = items.filter((it) => itemMatchesCurrentConversation(it, ctx));
 
     if (triggerCountEl) {
@@ -1786,10 +2168,27 @@
     }
 
     const buckets = new Map();
+    let enrichedLegacyMeta = false;
 
     for (const item of currentItems) {
-      const resolved = resolveItemRange(item, chatRoot, auxRoot);
+      const resolved = resolveItemRange(item, chatRoot, auxRoot, rightMeta);
       if (!resolved) continue;
+
+      // Auto-enrich legacy active side-conversation highlights with their tab title & tab key
+      if (resolved.paneKind === 'side') {
+        if (item.paneKind !== 'side') {
+          item.paneKind = 'side';
+          enrichedLegacyMeta = true;
+        }
+        if (rightMeta.sideTitle && cleanSideTitle(item.sideTitle) !== rightMeta.sideTitle) {
+          item.sideTitle = rightMeta.sideTitle;
+          enrichedLegacyMeta = true;
+        }
+        if (!item.sideTabKey && rightMeta.sideTabKey) {
+          item.sideTabKey = rightMeta.sideTabKey;
+          enrichedLegacyMeta = true;
+        }
+      }
 
       resolvedAnchors.set(item.id, { item, range: resolved.range, paneKind: resolved.paneKind });
       const styleId = getItemStyle(item);
@@ -1809,6 +2208,10 @@
       }
     }
 
+    if (enrichedLegacyMeta) {
+      sendToDaemon('sync_all', {});
+    }
+
     if (window.CSS && CSS.highlights) {
       for (const oldName of registeredCssHighlightNames) {
         if (!buckets.has(oldName)) {
@@ -1824,6 +2227,12 @@
 
     renderTimelineRail(chatRoot, currentItems);
     scheduleOverlayUpdate();
+
+    const nextSig = Array.from(resolvedAnchors.keys()).join(',');
+    if (nextSig !== lastResolvedSig) {
+      lastResolvedSig = nextSig;
+      renderDrawerIfOpen();
+    }
   }
 
   function scheduleReanchor(delay = 80) {
@@ -1889,7 +2298,8 @@
     layerEl.style.height = `${Math.round(clipRect.height)}px`;
 
     for (const { item, range, paneKind } of resolvedAnchors.values()) {
-      if (paneKind !== targetPaneKind) continue;
+      const isRightPane = paneKind === 'artifact' || paneKind === 'side';
+      if (targetPaneKind === 'aux' ? !isRightPane : paneKind !== targetPaneKind) continue;
       const styleId = getItemStyle(item);
       if (styleId !== 'half' && styleId !== 'underline') continue;
 
@@ -1939,7 +2349,7 @@
     const auxRoot = getSidePaneScrollRoot();
 
     paintGeomLayerForPane(geomChatEl, chatRoot, 'chat', dark);
-    paintGeomLayerForPane(geomAuxEl, auxRoot, 'artifact', dark);
+    paintGeomLayerForPane(geomAuxEl, auxRoot, 'aux', dark);
 
     if (marginLayerEl) {
       marginLayerEl.textContent = '';
@@ -1959,7 +2369,7 @@
           usedYs.push(top);
 
           const hex = getItemHex(item);
-          const hostPane = paneKind === 'artifact' && auxRoot ? auxRoot : chatRoot;
+          const hostPane = (paneKind === 'artifact' || paneKind === 'side') && auxRoot ? auxRoot : chatRoot;
           const hostRect = hostPane?.getBoundingClientRect?.();
           let rightEdge = hostRect ? Math.max(18, Math.round(window.innerWidth - hostRect.right + 14)) : 22;
           if (drawerOpen && rightEdge < 382) rightEdge = 382;
@@ -2085,14 +2495,18 @@
     }
 
     const sidePane = getSidePaneContainer();
+    const inSideQuestion = Boolean(
+      commonEl.closest('[data-testid="side-question-tab-content"], [data-testid="side-question-tab-conversation"]')
+    );
     const inArtifact = Boolean(
-      commonEl.closest('[data-testid="artifact-view"], [data-testid="commentable-content"]') ||
+      inSideQuestion ||
+        commonEl.closest('[data-testid="artifact-view"], [data-testid="commentable-content"]') ||
         (sidePane && sidePane.contains(commonEl))
     );
     const msgEl = commonEl.closest('[data-testid="agent-response"], [data-testid="user-input-step"], [data-turn-content]');
 
-    // Only trigger inside chat turns or right-side artifact documents (skip sidebar conversation lists)
-    if (!inArtifact && !msgEl && !commonEl.closest('main')) {
+    // Only trigger inside chat turns, side-question conversations, or right-side artifact documents (skip sidebar conversation lists)
+    if (!inArtifact && !msgEl && !commonEl.closest('main, [data-testid="conversation-view"]')) {
       return null;
     }
 
@@ -2101,7 +2515,14 @@
 
     const stepEl = commonEl.closest('[data-step-index]');
     const stepIndex = stepEl ? stepEl.getAttribute('data-step-index') || '' : '';
-    const scopeEl = inArtifact ? getSidePaneScrollRoot() : (msgEl || getChatScrollRoot());
+    const scopeEl = inArtifact ? ((inSideQuestion && msgEl) || getSidePaneScrollRoot()) : (msgEl || getChatScrollRoot());
+    const inExplicitArtifact = Boolean(commonEl.closest('[data-testid="artifact-view"], [data-testid="commentable-content"]'));
+    const detectedPaneKind = !inArtifact
+      ? 'chat'
+      : inSideQuestion || (!inExplicitArtifact && Boolean(stepEl || sidePane?.querySelector?.('[data-testid="side-question-tab-content"]')))
+        ? 'side'
+        : 'artifact';
+    const rightMeta = inArtifact ? getActiveRightPaneMeta(null, null) : { sideTabKey: '', sideTitle: '' };
 
     let prefix = '';
     let suffix = '';
@@ -2124,7 +2545,9 @@
       quote: exactQuote,
       prefix,
       suffix,
-      paneKind: inArtifact ? 'artifact' : 'chat',
+      paneKind: detectedPaneKind,
+      sideTabKey: rightMeta.sideTabKey || '',
+      sideTitle: rightMeta.sideTitle || '',
       stepIndex,
       rect,
       firstRect,
@@ -2343,7 +2766,7 @@
       (it) =>
         itemMatchesCurrentConversation(it, ctx) &&
         it.quote === snap.quote &&
-        (it.paneKind || 'chat') === (snap.paneKind || 'chat') &&
+        getEffectivePaneKind(it) === (snap.paneKind || 'chat') &&
         (it.prefix || '') === (snap.prefix || '')
     );
 
@@ -2351,6 +2774,9 @@
       existing.color = palEntry.id;
       existing.colorHex = palEntry.hex;
       existing.style = chosenStyle;
+      existing.paneKind = snap.paneKind || existing.paneKind || 'chat';
+      if (snap.sideTabKey) existing.sideTabKey = snap.sideTabKey;
+      if (snap.sideTitle) existing.sideTitle = snap.sideTitle;
       if (noteText && noteText.trim()) {
         existing.note = noteText.trim();
       }
@@ -2368,6 +2794,8 @@
       routeKey: ctx.routeKey,
       convTitle: ctx.convTitle,
       paneKind: snap.paneKind || 'chat',
+      sideTabKey: snap.sideTabKey || '',
+      sideTitle: snap.sideTitle || '',
       stepIndex: snap.stepIndex || '',
       color: palEntry.id,
       colorHex: palEntry.hex,
@@ -2918,17 +3346,7 @@
     return null;
   }
 
-  function jumpToItem(item) {
-    let entry = resolvedAnchors.get(item.id);
-    if (!entry) {
-      reanchorAll();
-      entry = resolvedAnchors.get(item.id);
-    }
-    if (!entry) {
-      showToast('该条记录属于其他会话或尚未加载到当前视图');
-      return;
-    }
-
+  function scrollEntryIntoViewAndFlash(entry) {
     const startEl =
       entry.range.startContainer.nodeType === Node.ELEMENT_NODE
         ? entry.range.startContainer
@@ -2947,6 +3365,68 @@
     }
   }
 
+  function showUnloadedItemReasonToast(item) {
+    const kind = getEffectivePaneKind(item);
+    if (kind === 'side') {
+      showToast(
+        item.sideTitle
+          ? `该标注位于侧边对话「${item.sideTitle}」，请先切换到对应侧边标签页`
+          : '该标注位于本会话的其他侧边对话面板，当前未打开该对话'
+      );
+      return;
+    }
+    if (kind === 'artifact') {
+      showToast(
+        item.sideTitle
+          ? `该标注位于右侧文档「${item.sideTitle}」，请先在会话中点开该文档`
+          : '该标注位于右侧文档，请先在会话中点开对应文档'
+      );
+      return;
+    }
+    showToast(
+      item.stepIndex
+        ? `该标注位于主对话较早消息（Step ${item.stepIndex}），请上滑加载历史消息`
+        : '该标注位于未加载的历史区域，请上滑加载较早消息'
+    );
+  }
+
+  function jumpToItem(item) {
+    let entry = resolvedAnchors.get(item.id);
+    if (!entry) {
+      reanchorAll();
+      entry = resolvedAnchors.get(item.id);
+    }
+    if (entry) {
+      scrollEntryIntoViewAndFlash(entry);
+      return;
+    }
+
+    // Try switching URL ?tab=... if this item belongs to a specific Side Question / Artifact tab
+    if (item.sideTabKey) {
+      try {
+        const url = new URL(location.href);
+        if (url.searchParams.get('tab') !== item.sideTabKey) {
+          url.searchParams.set('tab', item.sideTabKey);
+          history.pushState(history.state, '', url.toString());
+          window.dispatchEvent(new PopStateEvent('popstate'));
+          setTimeout(() => {
+            reanchorAll();
+            const afterSwitch = resolvedAnchors.get(item.id);
+            if (afterSwitch) {
+              scrollEntryIntoViewAndFlash(afterSwitch);
+              renderDrawerIfOpen();
+            } else {
+              showUnloadedItemReasonToast(item);
+            }
+          }, 220);
+          return;
+        }
+      } catch (_) {}
+    }
+
+    showUnloadedItemReasonToast(item);
+  }
+
   function formatMarkdownForItems(list, titleLabel) {
     const lines = [`# AGY 高亮与笔记汇总 (${titleLabel})`, `> 导出时间：${new Date().toLocaleString('zh-CN')}`, ''];
     const grouped = new Map();
@@ -2957,17 +3437,36 @@
     }
     for (const [conv, arr] of grouped.entries()) {
       lines.push(`## ${conv}`, '');
+      const subGroups = new Map();
       for (const it of arr) {
-        const hex = getItemHex(it);
-        const ts = it.createdAt ? new Date(it.createdAt).toLocaleString('zh-CN') : '';
-        lines.push(`- **[${hex}]** ${ts}`);
-        for (const qLine of (it.quote || '').split('\n')) {
-          lines.push(`  > ${qLine}`);
+        const g = getDialogGroupInfo(it);
+        if (!subGroups.has(g.key)) {
+          subGroups.set(g.key, { ...g, items: [] });
         }
-        if (it.note && it.note.trim()) {
-          lines.push(`  - 💡 **笔记**：${it.note.trim()}`);
+        subGroups.get(g.key).items.push(it);
+      }
+      const orderedSubs = Array.from(subGroups.values()).sort((a, b) => {
+        if (a.kind === 'chat' && b.kind !== 'chat') return -1;
+        if (b.kind === 'chat' && a.kind !== 'chat') return 1;
+        const aMax = Math.max(...a.items.map((x) => x.createdAt || 0));
+        const bMax = Math.max(...b.items.map((x) => x.createdAt || 0));
+        return bMax - aMax;
+      });
+      for (const sub of orderedSubs) {
+        lines.push(`### ${sub.mdHeading} (${sub.items.length})`, '');
+        for (const it of sub.items) {
+          const hex = getItemHex(it);
+          const styleObj = HIGHLIGHT_STYLES.find((s) => s.id === getItemStyle(it)) || HIGHLIGHT_STYLES[0];
+          const ts = it.createdAt ? new Date(it.createdAt).toLocaleString('zh-CN') : '';
+          lines.push(`- **[${hex} · ${styleObj.name}]** ${ts}`);
+          for (const qLine of (it.quote || '').split('\n')) {
+            lines.push(`  > ${qLine}`);
+          }
+          if (it.note && it.note.trim()) {
+            lines.push(`  - 💡 **笔记**：${it.note.trim()}`);
+          }
+          lines.push('');
         }
-        lines.push('');
       }
     }
     return lines.join('\n');
@@ -3004,18 +3503,77 @@
 
   function getFilteredDrawerItems(ctx) {
     const currentList = items.filter((it) => itemMatchesCurrentConversation(it, ctx));
+    const sortMode = prefs.drawerSort === 'document' ? 'document' : 'newest';
+
+    // Precompute document-order Y only when 'document' sort mode is explicitly chosen
+    let docOrderY = null;
+    if (activeTab === 'current' && sortMode === 'document') {
+      docOrderY = new Map();
+      const chatRoot = getChatScrollRoot();
+      const auxRoot = getSidePaneScrollRoot();
+      for (const it of currentList) {
+        const entry = resolvedAnchors.get(it.id);
+        if (!entry) continue;
+        const rect = entry.range.getBoundingClientRect();
+        const host = (entry.paneKind === 'side' || entry.paneKind === 'artifact') && auxRoot ? auxRoot : chatRoot;
+        const hostTop = host?.getBoundingClientRect?.().top || 0;
+        const scrollTop = host?.scrollTop || 0;
+        docOrderY.set(it.id, {
+          paneRank: entry.paneKind === 'chat' ? 0 : 1,
+          y: rect.top - hostTop + scrollTop,
+        });
+      }
+    }
+
     const sortedCurrent = [...currentList].sort((a, b) => {
-      const ra = resolvedAnchors.get(a.id)?.range.getBoundingClientRect();
-      const rb = resolvedAnchors.get(b.id)?.range.getBoundingClientRect();
-      if (ra && rb && Math.abs(ra.top - rb.top) > 2) return ra.top - rb.top;
-      return (a.createdAt || 0) - (b.createdAt || 0);
+      const aLoaded = resolvedAnchors.has(a.id);
+      const bLoaded = resolvedAnchors.has(b.id);
+      // 1. Always place items currently loaded on screen BEFORE unloaded / other-panel items
+      if (aLoaded !== bLoaded) return aLoaded ? -1 : 1;
+
+      // 2. Document-order mode (top-to-bottom within loaded items)
+      if (sortMode === 'document' && aLoaded && bLoaded && docOrderY) {
+        const da = docOrderY.get(a.id);
+        const db = docOrderY.get(b.id);
+        if (da && db) {
+          if (da.paneRank !== db.paneRank) return da.paneRank - db.paneRank;
+          if (Math.abs(da.y - db.y) > 2) return da.y - db.y;
+        }
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      }
+
+      // 3. Default 'newest' mode: pure O(1) timestamp descending (newest right at the top!)
+      return (b.createdAt || 0) - (a.createdAt || 0);
     });
+
+    const counts = {
+      all: currentList.length,
+      visible: 0,
+      chat: 0,
+      side: 0,
+      artifact: 0,
+    };
+    for (const it of currentList) {
+      if (resolvedAnchors.has(it.id)) counts.visible++;
+      const k = getEffectivePaneKind(it);
+      if (k === 'side') counts.side++;
+      else if (k === 'artifact') counts.artifact++;
+      else counts.chat++;
+    }
+
     const baseList =
       activeTab === 'current'
         ? sortedCurrent
-        : [...items].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        : [...items].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
 
     const filtered = baseList.filter((it) => {
+      if (activeTab === 'current' && scopeFilter !== 'all') {
+        if (scopeFilter === 'visible') {
+          if (!resolvedAnchors.has(it.id)) return false;
+        } else if (getEffectivePaneKind(it) !== scopeFilter) {
+          return false;
+        }
+      }
       if (filterColor === 'noted' && !(it.note && it.note.trim())) return false;
       if (filterColor !== 'all' && filterColor !== 'noted') {
         const targetPal = prefs.palette.find((p) => p.id === filterColor);
@@ -3025,13 +3583,13 @@
       }
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
-        const hay = `${it.quote || ''}\n${it.note || ''}\n${it.convTitle || ''}`.toLowerCase();
+        const hay = `${it.quote || ''}\n${it.note || ''}\n${it.convTitle || ''}\n${it.sideTitle || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
 
-    return { sortedCurrent, filtered };
+    return { sortedCurrent, filtered, counts };
   }
 
   function renderDrawer() {
@@ -3039,12 +3597,12 @@
     if (drawerEl) drawerEl.remove();
 
     const ctx = getActiveConversationContext();
-    const { sortedCurrent, filtered } = getFilteredDrawerItems(ctx);
+    const { sortedCurrent, filtered, counts } = getFilteredDrawerItems(ctx);
 
     const searchInput = h('input', {
       className: 'agyn-search-input',
       type: 'search',
-      placeholder: '搜索高亮原文、笔记或会话名…',
+      placeholder: '搜索原文、笔记、侧边标题或会话…',
       value: searchQuery,
       onInput: (e) => {
         searchQuery = e.target.value;
@@ -3054,6 +3612,97 @@
       },
     });
     isolateInputKeys(searchInput);
+
+    const isDocSort = prefs.drawerSort === 'document';
+    const sortBtn =
+      activeTab === 'current'
+        ? h(
+            'button',
+            {
+              className: 'agyn-sort-btn',
+              title: isDocSort
+                ? '当前：按原文位置从上到下（点击切换为最新标注在最前）'
+                : '当前：最新标注在最前（点击切换为按原文位置从上到下）',
+              onClick: () => {
+                prefs.drawerSort = isDocSort ? 'newest' : 'document';
+                savePrefs();
+                renderDrawer();
+              },
+            },
+            [isDocSort ? '原文↑' : '最新↓']
+          )
+        : null;
+
+    const searchRow = h('div', { className: 'agyn-search-row' }, [searchInput, sortBtn]);
+
+    const scopeBar =
+      activeTab === 'current'
+        ? h('div', { className: 'agyn-scope-pills' }, [
+            h(
+              'button',
+              {
+                className: 'agyn-scope-chip',
+                'data-active': scopeFilter === 'all' ? '1' : '0',
+                onClick: () => {
+                  scopeFilter = 'all';
+                  renderDrawer();
+                },
+              },
+              [`全部 (${counts.all})`]
+            ),
+            h(
+              'button',
+              {
+                className: 'agyn-scope-chip',
+                'data-active': scopeFilter === 'visible' ? '1' : '0',
+                title: '仅显示当前屏幕打开的主对话与当前侧边面板中已定位的标注',
+                onClick: () => {
+                  scopeFilter = 'visible';
+                  renderDrawer();
+                },
+              },
+              [`当前面板 (${counts.visible})`]
+            ),
+            h(
+              'button',
+              {
+                className: 'agyn-scope-chip',
+                'data-active': scopeFilter === 'chat' ? '1' : '0',
+                onClick: () => {
+                  scopeFilter = 'chat';
+                  renderDrawer();
+                },
+              },
+              [`主对话${counts.chat ? ` (${counts.chat})` : ''}`]
+            ),
+            h(
+              'button',
+              {
+                className: 'agyn-scope-chip',
+                'data-active': scopeFilter === 'side' ? '1' : '0',
+                onClick: () => {
+                  scopeFilter = 'side';
+                  renderDrawer();
+                },
+              },
+              [`侧边${counts.side ? ` (${counts.side})` : ''}`]
+            ),
+            counts.artifact > 0 || scopeFilter === 'artifact'
+              ? h(
+                  'button',
+                  {
+                    className: 'agyn-scope-chip',
+                    'data-active': scopeFilter === 'artifact' ? '1' : '0',
+                    onClick: () => {
+                      scopeFilter = 'artifact';
+                      renderDrawer();
+                    },
+                  },
+                  [`文档 (${counts.artifact})`]
+                )
+              : null,
+          ])
+        : null;
 
     const filterBar = h('div', { className: 'agyn-filter-pills' }, [
       h(
@@ -3066,7 +3715,7 @@
             renderDrawer();
           },
         },
-        ['全部']
+        ['不限色']
       ),
       h(
         'button',
@@ -3185,7 +3834,7 @@
             [`全部会话库 (${items.length})`]
           ),
         ]),
-        h('div', { className: 'agyn-filters' }, [searchInput, filterBar]),
+        h('div', { className: 'agyn-filters' }, [searchRow, scopeBar, filterBar]),
         listContainer,
         h('div', { className: 'agyn-drawer-footer' }, [
           h('span', { textContent: '点击已高亮文字可写备注/改形态' }),
@@ -3195,6 +3844,101 @@
     );
 
     rootEl.appendChild(drawerEl);
+  }
+
+  function buildSingleItemCard(item, { showSourceInline = false, groupAllUnloaded = false } = {}) {
+    const hex = getItemHex(item);
+    const styleObj = HIGHLIGHT_STYLES.find((s) => s.id === getItemStyle(item)) || HIGHLIGHT_STYLES[0];
+    const isLoaded = resolvedAnchors.has(item.id);
+    const isUnloadedInCurrent = activeTab === 'current' && !isLoaded;
+    const kind = getEffectivePaneKind(item);
+    const unloadedReason =
+      kind === 'side' ? '面板未打开' : kind === 'artifact' ? '文档未打开' : '较早未加载';
+    const timeStr = formatCompactTimestamp(item.createdAt);
+
+    const metaLeftText =
+      activeTab === 'all'
+        ? `📁 ${item.convTitle || '会话'} · ${formatItemSourceLabel(item, true)}`
+        : showSourceInline
+          ? `${styleObj.name} · ${formatItemSourceLabel(item, true)}`
+          : styleObj.name;
+
+    const card = h(
+      'div',
+      {
+        className: 'agyn-item-card',
+        'data-unloaded': isUnloadedInCurrent ? '1' : '0',
+        onClick: () => jumpToItem(item),
+      },
+      [
+        h('div', { className: 'agyn-item-meta' }, [
+          h(
+            'span',
+            {
+              className: 'agyn-item-conv',
+              title: `${hex} · ${metaLeftText}`,
+            },
+            [
+              h('span', { className: 'agyn-item-dot', style: { backgroundColor: hex } }),
+              h('span', { textContent: metaLeftText }),
+            ]
+          ),
+          h('span', { className: 'agyn-item-meta-right' }, [
+            isUnloadedInCurrent && !groupAllUnloaded
+              ? h('span', { className: 'agyn-unloaded-pill', textContent: unloadedReason })
+              : null,
+            h('span', { textContent: timeStr }),
+          ]),
+        ]),
+        h('div', {
+          className: 'agyn-item-quote',
+          style: { borderLeftColor: hex },
+          textContent: item.quote,
+        }),
+        item.note && item.note.trim()
+          ? h('div', { className: 'agyn-item-note', textContent: `💡 ${item.note.trim()}` })
+          : null,
+        h('div', { className: 'agyn-item-footer' }, [
+          h(
+            'button',
+            {
+              className: 'agyn-icon-btn',
+              title: '编辑颜色、形态或想法备注',
+              onClick: (e) => {
+                e.stopPropagation();
+                openHighlightCard({ item, anchorRect: card.getBoundingClientRect(), focusNote: true });
+              },
+            },
+            [item.note ? '✏️ 编辑' : '✍️ 想法']
+          ),
+          h(
+            'button',
+            {
+              className: 'agyn-icon-btn',
+              title: '复制原文与笔记',
+              onClick: (e) => {
+                e.stopPropagation();
+                copyItemMarkdown(item);
+              },
+            },
+            ['📋 复制']
+          ),
+          h(
+            'button',
+            {
+              className: 'agyn-icon-btn',
+              title: '删除此条记录',
+              onClick: (e) => {
+                e.stopPropagation();
+                deleteItem(item.id);
+              },
+            },
+            ['🗑️']
+          ),
+        ]),
+      ]
+    );
+    return card;
   }
 
   function populateListCards(container, list) {
@@ -3211,80 +3955,130 @@
       return;
     }
 
+    // Global library view ('all'): show conversation + side dialog name per card
+    if (activeTab !== 'current') {
+      for (const item of list) {
+        container.appendChild(buildSingleItemCard(item, { showSourceInline: true }));
+      }
+      return;
+    }
+
+    // Current conversation view: Group by Dialog Name first (主对话 / 每个侧边对话框名称 / 文档), then list highlights!
+    const groupMap = new Map();
     for (const item of list) {
-      const hex = getItemHex(item);
-      const styleObj = HIGHLIGHT_STYLES.find((s) => s.id === getItemStyle(item)) || HIGHLIGHT_STYLES[0];
-      const paneTag = item.paneKind === 'artifact' ? ' · 📄文档' : '';
-      const timeStr = item.createdAt
-        ? new Date(item.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+      const info = getDialogGroupInfo(item);
+      if (!groupMap.has(info.key)) {
+        groupMap.set(info.key, {
+          ...info,
+          items: [],
+          loadedCount: 0,
+          latestAt: 0,
+        });
+      }
+      const g = groupMap.get(info.key);
+      g.items.push(item);
+      if (resolvedAnchors.has(item.id)) g.loadedCount++;
+      const ts = item.createdAt || 0;
+      if (ts > g.latestAt) g.latestAt = ts;
+    }
+
+    const sortMode = prefs.drawerSort === 'document' ? 'document' : 'newest';
+    const orderedGroups = Array.from(groupMap.values()).sort((a, b) => {
+      const aHasLoaded = a.loadedCount > 0;
+      const bHasLoaded = b.loadedCount > 0;
+      if (aHasLoaded !== bHasLoaded) return aHasLoaded ? -1 : 1;
+      if (sortMode === 'document' && aHasLoaded && bHasLoaded) {
+        if (a.kind === 'chat' && b.kind !== 'chat') return -1;
+        if (b.kind === 'chat' && a.kind !== 'chat') return 1;
+      }
+      return b.latestAt - a.latestAt;
+    });
+
+    const unloadedItemsTotal = orderedGroups
+      .filter((g) => g.loadedCount === 0)
+      .reduce((acc, g) => acc + g.items.length, 0);
+    let insertedUnloadedDivider = false;
+
+    for (const group of orderedGroups) {
+      const groupAllUnloaded = group.loadedCount === 0;
+      if (groupAllUnloaded && !insertedUnloadedDivider) {
+        insertedUnloadedDivider = true;
+        container.appendChild(
+          h('div', {
+            className: 'agyn-list-divider',
+            textContent: `其他面板 / 暂未加载 (${unloadedItemsTotal})`,
+          })
+        );
+      }
+
+      const isCollapsed = collapsedDialogGroups.has(group.key);
+      const statusLabel = groupAllUnloaded
+        ? group.kind === 'side'
+          ? '未打开'
+          : group.kind === 'artifact'
+            ? '文档未开'
+            : '未加载'
         : '';
 
-      const card = h(
+      const groupBody = h(
         'div',
         {
-          className: 'agyn-item-card',
-          onClick: () => jumpToItem(item),
+          className: 'agyn-dialog-group-body',
+          style: { display: isCollapsed ? 'none' : 'flex' },
         },
-        [
-          h('div', { className: 'agyn-item-meta' }, [
-            h('span', {
-              className: 'agyn-item-conv',
-              textContent:
-                activeTab === 'all'
-                  ? `📁 ${item.convTitle || '会话'}${paneTag}`
-                  : `${hex} · ${styleObj.name}${paneTag}`,
-            }),
-            h('span', { textContent: timeStr }),
-          ]),
-          h('div', {
-            className: 'agyn-item-quote',
-            style: { borderLeftColor: hex },
-            textContent: item.quote,
-          }),
-          item.note && item.note.trim()
-            ? h('div', { className: 'agyn-item-note', textContent: `💡 ${item.note.trim()}` })
-            : null,
-          h('div', { className: 'agyn-item-footer' }, [
-            h(
-              'button',
-              {
-                className: 'agyn-icon-btn',
-                title: '编辑颜色、形态或想法备注',
-                onClick: (e) => {
-                  e.stopPropagation();
-                  openHighlightCard({ item, anchorRect: card.getBoundingClientRect(), focusNote: true });
-                },
-              },
-              [item.note ? '✏️ 编辑' : '✍️ 想法']
-            ),
-            h(
-              'button',
-              {
-                className: 'agyn-icon-btn',
-                title: '复制原文与笔记',
-                onClick: (e) => {
-                  e.stopPropagation();
-                  copyItemMarkdown(item);
-                },
-              },
-              ['📋 复制']
-            ),
-            h(
-              'button',
-              {
-                className: 'agyn-icon-btn',
-                title: '删除此条记录',
-                onClick: (e) => {
-                  e.stopPropagation();
-                  deleteItem(item.id);
-                },
-              },
-              ['🗑️']
-            ),
-          ]),
-        ]
+        isCollapsed
+          ? []
+          : group.items.map((it) => buildSingleItemCard(it, { showSourceInline: false, groupAllUnloaded }))
       );
-      container.appendChild(card);
+
+      const groupHead = h(
+        'button',
+        {
+          className: 'agyn-dialog-group-head',
+          title: '点击展开/折叠该对话框的高亮内容',
+          onClick: () => {
+            if (collapsedDialogGroups.has(group.key)) {
+              collapsedDialogGroups.delete(group.key);
+            } else {
+              collapsedDialogGroups.add(group.key);
+            }
+            const nextCollapsed = collapsedDialogGroups.has(group.key);
+            caretEl.textContent = nextCollapsed ? '▸' : '▾';
+            groupBody.style.display = nextCollapsed ? 'none' : 'flex';
+            if (!nextCollapsed && groupBody.childElementCount === 0) {
+              for (const it of group.items) {
+                groupBody.appendChild(buildSingleItemCard(it, { showSourceInline: false, groupAllUnloaded }));
+              }
+            }
+          },
+        },
+        []
+      );
+
+      const caretEl = h('span', { className: 'agyn-dialog-caret', textContent: isCollapsed ? '▸' : '▾' });
+      groupHead.appendChild(
+        h('span', { className: 'agyn-dialog-group-title-wrap' }, [
+          caretEl,
+          h('span', { textContent: `${group.icon} ${group.headerTitle}` }),
+        ])
+      );
+      groupHead.appendChild(
+        h('span', { className: 'agyn-dialog-group-badges' }, [
+          statusLabel ? h('span', { className: 'agyn-unloaded-pill', textContent: statusLabel }) : null,
+          h('span', { className: 'agyn-dialog-count', textContent: `${group.items.length}` }),
+        ])
+      );
+
+      container.appendChild(
+        h(
+          'div',
+          {
+            className: 'agyn-dialog-group',
+            'data-unloaded': groupAllUnloaded ? '1' : '0',
+          },
+          [groupHead, groupBody]
+        )
+      );
     }
   }
 
@@ -3402,13 +4196,54 @@
     );
   }
 
-  const observer = new MutationObserver((mutations) => {
+  function isEditableInputNode(node) {
+    if (!node) return false;
+    const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    if (!el || typeof el.closest !== 'function') return false;
+    return Boolean(
+      el.closest(
+        'textarea, input, select, [contenteditable="true"], [data-testid="agent-input-box"], [data-testid="side-question-tab-composer"]'
+      )
+    );
+  }
+
+  // 1. Theme MutationObserver: ONLY watches <html> and <body> own attributes (NO subtree!)
+  let lastDarkState = isDarkMode();
+  const THEME_ATTRS = ['class', 'data-theme', 'data-color-mode', 'data-agy-theme', 'style'];
+  const themeObserver = new MutationObserver(() => {
+    const nextDark = isDarkMode();
+    if (nextDark === lastDarkState) return;
+    lastDarkState = nextDark;
+    const darkAttr = nextDark ? '1' : '0';
+    if (rootEl) rootEl.setAttribute('data-agyn-dark', darkAttr);
+    if (geomChatEl) geomChatEl.setAttribute('data-agyn-dark', darkAttr);
+    if (geomAuxEl) geomAuxEl.setAttribute('data-agyn-dark', darkAttr);
+    scheduleReanchor(60);
+  });
+
+  if (document.documentElement) {
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: THEME_ATTRS,
+    });
+  }
+  if (document.body) {
+    themeObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: THEME_ATTRS,
+    });
+  }
+
+  // 2. Content MutationObserver: ONLY watches active chat / side-question / artifact scroll containers'
+  // childList & characterData (NO class or attribute observation!)
+  const contentObserver = new MutationObserver((mutations) => {
     let relevant = false;
     for (const m of mutations) {
-      if (isOwnOrPluginNode(m.target)) continue;
+      if (isOwnOrPluginNode(m.target) || isEditableInputNode(m.target)) continue;
       if (m.type === 'childList') {
         const changed = [...m.addedNodes, ...m.removedNodes];
-        if (changed.length > 0 && changed.every((n) => isOwnOrPluginNode(n))) {
+        if (changed.length === 0) continue;
+        if (changed.every((n) => isOwnOrPluginNode(n) || isEditableInputNode(n))) {
           continue;
         }
       }
@@ -3416,31 +4251,85 @@
       break;
     }
     if (relevant) {
-      const darkAttr = isDarkMode() ? '1' : '0';
-      if (rootEl) rootEl.setAttribute('data-agyn-dark', darkAttr);
-      if (geomChatEl) geomChatEl.setAttribute('data-agyn-dark', darkAttr);
-      if (geomAuxEl) geomAuxEl.setAttribute('data-agyn-dark', darkAttr);
       scheduleReanchor(180);
     }
   });
 
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ['data-theme', 'data-color-mode', 'class'],
+  // 3. Shallow Shell Observer (subtree: false!) to immediately rebind when right Side Question / Artifact pane opens/closes
+  let observedContentTargets = [];
+  let observedShellTargets = [];
+
+  const shellObserver = new MutationObserver(() => {
+    if (syncObservedContainers()) {
+      scheduleReanchor(60);
+    }
   });
 
+  function syncObservedContainers() {
+    const nextTargets = [];
+    const chatRoot = getChatScrollRoot();
+    if (chatRoot && chatRoot !== document.body && chatRoot !== document.documentElement) {
+      nextTargets.push(chatRoot);
+    }
+    const auxRoot = getSidePaneScrollRoot();
+    if (auxRoot && auxRoot !== document.body && !nextTargets.includes(auxRoot)) {
+      nextTargets.push(auxRoot);
+    }
+    if (nextTargets.length === 0) {
+      const fallback = document.querySelector('[data-testid="conversation-view"], main');
+      if (fallback) nextTargets.push(fallback);
+    }
+
+    const sameContent =
+      nextTargets.length === observedContentTargets.length &&
+      nextTargets.every((el, idx) => el === observedContentTargets[idx] && el.isConnected);
+
+    if (!sameContent) {
+      contentObserver.disconnect();
+      observedContentTargets = nextTargets;
+      for (const target of observedContentTargets) {
+        contentObserver.observe(target, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      }
+    }
+
+    const nextShells = [];
+    const auxSplit = document.querySelector('[data-testid="aux-pane-split"]');
+    if (auxSplit) {
+      nextShells.push(auxSplit);
+      if (auxSplit.children[0]) nextShells.push(auxSplit.children[0]);
+      if (auxSplit.children[2]) nextShells.push(auxSplit.children[2]);
+    }
+    const sameShells =
+      nextShells.length === observedShellTargets.length &&
+      nextShells.every((el, idx) => el === observedShellTargets[idx] && el.isConnected);
+
+    if (!sameShells) {
+      shellObserver.disconnect();
+      observedShellTargets = nextShells;
+      for (const sh of observedShellTargets) {
+        shellObserver.observe(sh, { childList: true });
+      }
+    }
+
+    return !sameContent;
+  }
+
   const routeInterval = setInterval(() => {
+    const containersChanged = syncObservedContainers();
     const ctx = getActiveConversationContext();
-    const snap = `${ctx.convKey}|${ctx.convTitle}`;
+    const snap = `${ctx.convKey}|${ctx.convTitle}|${location.search || ''}`;
     if (snap !== lastRouteSnapshot) {
       lastRouteSnapshot = snap;
       hideSelectionBar();
       closePopover();
       scheduleReanchor(60);
       renderDrawerIfOpen();
+    } else if (containersChanged) {
+      scheduleReanchor(60);
     }
   }, 600);
 
@@ -3450,7 +4339,13 @@
       abortController.abort();
     } catch (_) {}
     try {
-      observer.disconnect();
+      themeObserver.disconnect();
+    } catch (_) {}
+    try {
+      contentObserver.disconnect();
+    } catch (_) {}
+    try {
+      shellObserver.disconnect();
     } catch (_) {}
     clearInterval(routeInterval);
     if (reanchorTimer) clearTimeout(reanchorTimer);

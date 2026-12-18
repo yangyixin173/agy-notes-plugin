@@ -147,6 +147,31 @@ function resolveHexForItem(it) {
   return it.color || '#CCCCFF';
 }
 
+function cleanSideTitle(raw) {
+  return String(raw || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^Side\s*Question\s*[:：]\s*/i, '')
+    .trim();
+}
+
+function getDialogSubGroup(it) {
+  const effKind = it.paneKind === 'side' || (it.paneKind === 'artifact' && it.stepIndex) ? 'side' : (it.paneKind || 'chat');
+  const title = cleanSideTitle(it.sideTitle);
+  if (effKind === 'side') {
+    if (title) return { key: `side:title:${title}`, kind: 'side', heading: `🗨️ 侧边对话：${title}` };
+    if (it.sideTabKey) {
+      const shortId = String(it.sideTabKey).slice(-6);
+      return { key: `side:tab:${it.sideTabKey}`, kind: 'side', heading: `🗨️ 侧边对话 (${shortId})` };
+    }
+    return { key: 'side:legacy', kind: 'side', heading: '🗨️ 侧边对话（未记录名称）' };
+  }
+  if (effKind === 'artifact') {
+    if (title) return { key: `artifact:${title}`, kind: 'artifact', heading: `📄 文档：${title}` };
+    return { key: 'artifact:default', kind: 'artifact', heading: '📄 右侧文档' };
+  }
+  return { key: 'chat', kind: 'chat', heading: '💬 主对话' };
+}
+
 function generateMarkdown(list) {
   const lines = [
     '# Antigravity (AGY) 高亮与笔记汇总',
@@ -168,19 +193,35 @@ function generateMarkdown(list) {
 
   for (const [convTitle, arr] of grouped.entries()) {
     lines.push(`## ${convTitle}`, '');
+    const subGroups = new Map();
     for (const it of arr) {
-      const hex = resolveHexForItem(it);
-      const stLabel = STYLE_LABELS[it.style] || '高亮';
-      const paneTag = it.paneKind === 'artifact' ? ' · 文档' : '';
-      const timeStr = it.createdAt ? new Date(it.createdAt).toLocaleString('zh-CN') : '';
-      lines.push(`- **[${hex} · ${stLabel}${paneTag}]** ${timeStr}`);
-      for (const qLine of String(it.quote || '').split('\n')) {
-        lines.push(`  > ${qLine}`);
+      const g = getDialogSubGroup(it);
+      if (!subGroups.has(g.key)) subGroups.set(g.key, { ...g, items: [] });
+      subGroups.get(g.key).items.push(it);
+    }
+    const orderedSubs = Array.from(subGroups.values()).sort((a, b) => {
+      if (a.kind === 'chat' && b.kind !== 'chat') return -1;
+      if (b.kind === 'chat' && a.kind !== 'chat') return 1;
+      const aMax = Math.max(...a.items.map((x) => x.createdAt || 0));
+      const bMax = Math.max(...b.items.map((x) => x.createdAt || 0));
+      return bMax - aMax;
+    });
+
+    for (const sub of orderedSubs) {
+      lines.push(`### ${sub.heading} (${sub.items.length})`, '');
+      for (const it of sub.items) {
+        const hex = resolveHexForItem(it);
+        const stLabel = STYLE_LABELS[it.style] || '高亮';
+        const timeStr = it.createdAt ? new Date(it.createdAt).toLocaleString('zh-CN') : '';
+        lines.push(`- **[${hex} · ${stLabel}]** ${timeStr}`);
+        for (const qLine of String(it.quote || '').split('\n')) {
+          lines.push(`  > ${qLine}`);
+        }
+        if (it.note && String(it.note).trim()) {
+          lines.push(`  - 💡 **笔记**：${String(it.note).trim()}`);
+        }
+        lines.push('');
       }
-      if (it.note && String(it.note).trim()) {
-        lines.push(`  - 💡 **笔记**：${String(it.note).trim()}`);
-      }
-      lines.push('');
     }
   }
   return lines.join('\n');
@@ -200,9 +241,13 @@ function saveItemsToDisk() {
   }
 }
 
-if (!fs.existsSync(NOTES_JSON_PATH)) {
-  saveItemsToDisk();
+// Normalize legacy sideTitle prefixes ("Side Question: ...") and refresh grouped Markdown summary on boot
+for (const it of items) {
+  if (it && it.sideTitle) {
+    it.sideTitle = cleanSideTitle(it.sideTitle);
+  }
 }
+saveItemsToDisk();
 
 const sessions = new Map();
 
